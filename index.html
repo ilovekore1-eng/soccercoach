@@ -82,6 +82,10 @@
   .play-row{display:flex;gap:8px;margin-bottom:6px}
   .btn-play{background:var(--grass);color:#fff;flex:1;box-shadow:0 4px 0 #2b7538}
   .btn-reset{background:#fff;border:3px solid var(--line);color:var(--soft)}
+  .speeds{display:flex;gap:6px;margin-bottom:8px}
+  .spd{flex:1;background:#fff;border:3px solid var(--line);color:var(--soft);font-size:15px;padding:6px 8px}
+  .spd.on{background:#e4f4e2;border-color:var(--grass);color:#22622f}
+  .anim-status{font-family:"Jua";font-size:17px;color:#22622f;background:#eef7ec;border-radius:10px;padding:6px 12px;min-height:34px}
   .box{border-radius:14px;padding:12px 14px;margin:10px 0}
   .box h3{margin:0 0 6px;font-size:19px}
   .box ol,.box ul{margin:0;padding-left:22px}
@@ -383,24 +387,66 @@ function boardChanged(){
 }
 
 /* ---------------- 움직여 보기 애니메이션 ---------------- */
+/* 속도: 단계별 시간(ms) — 준비 / 태양이 움직임 / 공 보내기 / 끝나고 멈춤 */
+const SPEEDS = {
+  slow:   { name:"🐢 천천히", ready:1500, move:7000, ball:4000, hold:2000 },
+  normal: { name:"🚶 보통",   ready:1000, move:4500, ball:2800, hold:1500 },
+  fast:   { name:"🏃 빠르게", ready:600,  move:2500, ball:1500, hold:800  },
+};
+let speed = "normal";
+try{ speed = localStorage.getItem("taeyang-speed") || "normal"; if(!SPEEDS[speed]) speed="normal"; }catch{}
+
+function setAnimStatus(msg){ const el=$("anim-status"); if(el) el.textContent = msg; }
+
 function playAnim(){
   if(!advice || !adviceBoard) return;
-  stopAnim(); board = clone(adviceBoard); drawTokens(); $("arrows").innerHTML = "";
-  const meFrom = clone(adviceBoard.me), meTo = advice.my_move ? {x:advice.my_move.x,y:advice.my_move.y} : meFrom;
+  stopAnim(); board = clone(adviceBoard); drawTokens(); drawArrows();
+  const S = SPEEDS[speed];
+  const meFrom = clone(adviceBoard.me), meTo = advice.my_move ? {x:advice.my_move.x,y:advice.my_move.y} : clone(meFrom);
   const bFrom = clone(adviceBoard.ball), bTo = advice.ball_move ? {x:advice.ball_move.x,y:advice.ball_move.y} : null;
-  const t0 = performance.now(), D = 1800;
+  // 공이 나와 아주 가까우면 '드리블' : 공이 나를 따라 움직임
+  const dribble = Math.hypot(meFrom.x-bFrom.x, meFrom.y-bFrom.y) < 4;
+  const off = {x:bFrom.x-meFrom.x, y:bFrom.y-meFrom.y};
+  const hasMove = Math.hypot(meTo.x-meFrom.x, meTo.y-meFrom.y) > 0.5;
+
+  const phases = [{key:"ready", d:S.ready, msg:"① 지금 자리를 잘 봐요… 👀"}];
+  if(hasMove) phases.push({key:"move", d:S.move, msg: dribble ? "② 태양이가 공을 몰고 움직여요 ⚽" : "② 태양이가 움직여요 🏃"});
+  if(bTo)     phases.push({key:"ball", d:S.ball, msg:`${hasMove?"③":"②"} 공을 보내요! 💨`});
+  phases.push({key:"hold", d:S.hold, msg:"✅ 이렇게 움직이면 돼요!"});
+
   const ease = t => t<.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2;
+  let pi = 0, t0 = performance.now(), ballStart = clone(bFrom);
+  setAnimStatus(phases[0].msg);
+  $("play-btn") && ($("play-btn").textContent = "⏸ 멈추기");
+
   const step = now => {
-    const t = Math.min(1,(now-t0)/D), k = ease(t);
-    board.me.x = meFrom.x+(meTo.x-meFrom.x)*k; board.me.y = meFrom.y+(meTo.y-meFrom.y)*k;
-    if(bTo){ board.ball.x = bFrom.x+(bTo.x-bFrom.x)*k; board.ball.y = bFrom.y+(bTo.y-bFrom.y)*k; }
-    else { board.ball.x = bFrom.x; board.ball.y = bFrom.y; }
+    const ph = phases[pi], t = Math.min(1,(now-t0)/ph.d), k = ease(t);
+    if(ph.key==="move"){
+      board.me.x = meFrom.x+(meTo.x-meFrom.x)*k; board.me.y = meFrom.y+(meTo.y-meFrom.y)*k;
+      if(dribble){ board.ball.x = board.me.x+off.x; board.ball.y = board.me.y+off.y; }
+    }
+    if(ph.key==="ball"){
+      board.ball.x = ballStart.x+(bTo.x-ballStart.x)*k; board.ball.y = ballStart.y+(bTo.y-ballStart.y)*k;
+    }
     drawTokens();
-    if(t<1) anim = requestAnimationFrame(step); else { anim = null; toast("이렇게 움직이면 돼요! ⚽"); }
+    if(t>=1){
+      pi++; t0 = now; ballStart = clone(board.ball);
+      if(pi>=phases.length){ anim=null; $("play-btn") && ($("play-btn").textContent = "▶ 다시 보기"); return; }
+      setAnimStatus(phases[pi].msg);
+    }
+    anim = requestAnimationFrame(step);
   };
   anim = requestAnimationFrame(step);
 }
-function stopAnim(){ if(anim){ cancelAnimationFrame(anim); anim=null; } }
+function togglePlay(){ if(anim){ stopAnim(); setAnimStatus("⏸ 멈췄어요. ▶를 누르면 처음부터 다시 보여 줘요."); } else playAnim(); }
+function stopAnim(){
+  if(anim){ cancelAnimationFrame(anim); anim=null; }
+  const b=$("play-btn"); if(b) b.textContent="▶ 움직여 보기";
+}
+function setSpeed(s){
+  speed = s; try{ localStorage.setItem("taeyang-speed", s); }catch{}
+  document.querySelectorAll(".spd").forEach(b=>b.classList.toggle("on", b.dataset.spd===s));
+}
 function resetToAdvice(){ stopAnim(); if(adviceBoard){ board = clone(adviceBoard); drawTokens(); drawArrows(); } }
 
 /* ---------------- 자세 그림 ---------------- */
@@ -423,8 +469,9 @@ function showAdvice(a){
   const li = arr => (arr||[]).map(x=>`<li>${esc(x)}</li>`).join("");
   let h = `<h2 class="c-title">⚽ ${esc(a.title)}</h2><div class="key">💡 ${esc(a.key_point)}</div>`;
   if(a.my_move || a.ball_move){
-    h += `<div class="play-row"><button class="btn-play" id="play-btn">▶ 움직여 보기</button><button class="btn-reset" id="reset-btn">↺ 다시</button></div>
-          <div style="font-size:14px;color:var(--soft)">노란 화살표 = 내가 갈 곳${a.ball_move?" · 흰 화살표 = 공을 보낼 곳":""}</div>`;
+    h += `<div class="speeds">${Object.entries(SPEEDS).map(([k,v])=>`<button class="spd${k===speed?" on":""}" data-spd="${k}">${v.name}</button>`).join("")}</div>
+          <div class="play-row"><button class="btn-play" id="play-btn">▶ 움직여 보기</button><button class="btn-reset" id="reset-btn">↺ 처음 자리</button></div>
+          <div id="anim-status" class="anim-status">노란 화살표 = 내가 갈 곳${a.ball_move?" · 흰 화살표 = 공을 보낼 곳":""}</div>`;
   }
   if(a.steps?.length) h += `<div class="box b-steps"><h3>👣 이렇게 해요</h3><ol>${li(a.steps)}</ol></div>`;
   if(a.poses?.length){
@@ -436,7 +483,8 @@ function showAdvice(a){
   if(a.drill) h += `<div class="box b-drill"><h3>🏃 연습해 봐요</h3>${esc(a.drill)}</div>`;
   if(a.cheer) h += `<div class="cheer">${esc(a.cheer)}</div>`;
   $("coach-body").innerHTML = h; $("coach-body").classList.remove("hidden");
-  $("play-btn")?.addEventListener("click", playAnim);
+  $("play-btn")?.addEventListener("click", togglePlay);
+  document.querySelectorAll(".spd").forEach(b=>b.addEventListener("click",()=>setSpeed(b.dataset.spd)));
   $("reset-btn")?.addEventListener("click", resetToAdvice);
 }
 
