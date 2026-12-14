@@ -93,6 +93,8 @@
   .b-steps{background:#eef5ff}
   .b-pose{background:#f4f0ff}
   .b-look{background:#eaf8ef}
+  .b-team{background:#f1f6ff;border:2px dashed #c9dbfb}
+  .b-team b{font-family:"Jua";font-weight:400}
   .b-avoid{background:#fff0f0}
   .b-drill{background:#fff6dc}
   .pose{display:flex;gap:12px;align-items:center;background:#fff;border-radius:12px;padding:8px 10px;margin:8px 0}
@@ -290,6 +292,8 @@ function pitchMarkup(){
     <defs>
       <marker id="ah-y" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffd84a"/></marker>
       <marker id="ah-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff"/></marker>
+      <marker id="ah-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#a9ccff"/></marker>
+      <marker id="ah-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffb0b0"/></marker>
     </defs>`;
   return s;
 }
@@ -320,13 +324,14 @@ function drawTokens(){
   s += tokenSvg("ball",0,board.ball);
   $("tokens").innerHTML = s;
 }
-function arrowSvg(from, to, color, marker, label){
+function arrowSvg(from, to, color, marker, label, thin){
   const x1=SX(from.x), y1=SY(from.y), x2=SX(to.x), y2=SY(to.y);
   const len = Math.hypot(x2-x1,y2-y1); if(len<8) return "";
-  const k = Math.max(0,(len-26)/len);
+  const r = thin ? 21 : 26;
+  const k = Math.max(0,(len-r)/len);
   const ex = x1+(x2-x1)*k, ey = y1+(y2-y1)*k;
-  let s = `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="7" stroke-dasharray="16 10" stroke-linecap="round" marker-end="url(#${marker})"/>`;
-  s += `<circle cx="${x2}" cy="${y2}" r="26" fill="none" stroke="${color}" stroke-width="4" stroke-dasharray="6 6"/>`;
+  let s = `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${thin?5:7}" stroke-dasharray="${thin?"10 8":"16 10"}" stroke-linecap="round" marker-end="url(#${marker})" ${thin?'opacity=".9"':''}/>`;
+  s += `<circle cx="${x2}" cy="${y2}" r="${r}" fill="none" stroke="${color}" stroke-width="${thin?3:4}" stroke-dasharray="6 6"/>`;
   if(label){
     const lx = Math.min(1000, Math.max(50, x2)), ly = y2 > 60 ? y2-36 : y2+50;
     s += `<text x="${lx}" y="${ly}" text-anchor="middle" font-family="Jua" font-size="22" fill="${color}" stroke="#1d5a28" stroke-width="5" paint-order="stroke">${esc(label)}</text>`;
@@ -337,6 +342,8 @@ function drawArrows(){
   const g = $("arrows"); if(!g) return;
   if(!advice || !adviceBoard){ g.innerHTML=""; return; }
   let s = "";
+  (advice.teammate_moves||[]).forEach(m=>{ const f=adviceBoard.teammates[m.n-1]; if(f) s += arrowSvg(f, m, "#a9ccff", "ah-b", "", true); });
+  (advice.opponent_moves||[]).forEach(m=>{ const f=adviceBoard.opponents[m.n-1]; if(f) s += arrowSvg(f, m, "#ffb0b0", "ah-r", "", true); });
   if(advice.ball_move) s += arrowSvg(adviceBoard.ball, advice.ball_move, "#ffffff", "ah-w", advice.ball_move.label);
   if(advice.my_move)   s += arrowSvg(adviceBoard.me, advice.my_move, "#ffd84a", "ah-y", advice.my_move.label);
   g.innerHTML = s;
@@ -402,15 +409,30 @@ function playAnim(){
   if(!advice || !adviceBoard) return;
   stopAnim(); board = clone(adviceBoard); drawTokens(); drawArrows();
   const S = SPEEDS[speed];
-  const meFrom = clone(adviceBoard.me), meTo = advice.my_move ? {x:advice.my_move.x,y:advice.my_move.y} : clone(meFrom);
   const bFrom = clone(adviceBoard.ball), bTo = advice.ball_move ? {x:advice.ball_move.x,y:advice.ball_move.y} : null;
-  // 공이 나와 아주 가까우면 '드리블' : 공이 나를 따라 움직임
-  const dribble = Math.hypot(meFrom.x-bFrom.x, meFrom.y-bFrom.y) < 4;
-  const off = {x:bFrom.x-meFrom.x, y:bFrom.y-meFrom.y};
-  const hasMove = Math.hypot(meTo.x-meFrom.x, meTo.y-meFrom.y) > 0.5;
+
+  // 움직이는 선수 목록: {get: 현재 좌표 객체, from, to}
+  const movers = [];
+  movers.push({kind:"me", obj:board.me, from:clone(adviceBoard.me), to: advice.my_move ? {x:advice.my_move.x,y:advice.my_move.y} : clone(adviceBoard.me)});
+  adviceBoard.teammates.forEach((p,i)=>{
+    const m = (advice.teammate_moves||[]).find(t=>t.n===i+1);
+    movers.push({kind:"mate", obj:board.teammates[i], from:clone(p), to: m ? {x:m.x,y:m.y} : clone(p)});
+  });
+  adviceBoard.opponents.forEach((p,i)=>{
+    const m = (advice.opponent_moves||[]).find(t=>t.n===i+1);
+    movers.push({kind:"opp", obj:board.opponents[i], from:clone(p), to: m ? {x:m.x,y:m.y} : clone(p)});
+  });
+  // 공을 가진 선수(공과 아주 가까운 선수)가 움직이면 공도 따라감 (드리블)
+  let holder = null, best = 4;
+  movers.forEach(m=>{ const d=Math.hypot(m.from.x-bFrom.x, m.from.y-bFrom.y); if(d<best){ best=d; holder=m; } });
+  const off = holder ? {x:bFrom.x-holder.from.x, y:bFrom.y-holder.from.y} : null;
+  const hasMove = movers.some(m=>Math.hypot(m.to.x-m.from.x, m.to.y-m.from.y) > 0.5);
+  const othersMove = movers.some(m=>m.kind!=="me" && Math.hypot(m.to.x-m.from.x, m.to.y-m.from.y) > 0.5);
+  const holderName = holder?.kind==="me" ? "태양이가 공을 몰고" : holder?.kind==="opp" ? "상대가 공을 몰고" : "";
 
   const phases = [{key:"ready", d:S.ready, msg:"① 지금 자리를 잘 봐요… 👀"}];
-  if(hasMove) phases.push({key:"move", d:S.move, msg: dribble ? "② 태양이가 공을 몰고 움직여요 ⚽" : "② 태양이가 움직여요 🏃"});
+  if(hasMove) phases.push({key:"move", d:S.move,
+    msg: `② ${othersMove ? "모두 함께 움직여요" : "태양이가 움직여요"}${holderName ? ` (${holderName} 가요)` : ""} 🏃`});
   if(bTo)     phases.push({key:"ball", d:S.ball, msg:`${hasMove?"③":"②"} 공을 보내요! 💨`});
   phases.push({key:"hold", d:S.hold, msg:"✅ 이렇게 움직이면 돼요!"});
 
@@ -422,8 +444,8 @@ function playAnim(){
   const step = now => {
     const ph = phases[pi], t = Math.min(1,(now-t0)/ph.d), k = ease(t);
     if(ph.key==="move"){
-      board.me.x = meFrom.x+(meTo.x-meFrom.x)*k; board.me.y = meFrom.y+(meTo.y-meFrom.y)*k;
-      if(dribble){ board.ball.x = board.me.x+off.x; board.ball.y = board.me.y+off.y; }
+      movers.forEach(m=>{ m.obj.x = m.from.x+(m.to.x-m.from.x)*k; m.obj.y = m.from.y+(m.to.y-m.from.y)*k; });
+      if(holder){ board.ball.x = holder.obj.x+off.x; board.ball.y = holder.obj.y+off.y; }
     }
     if(ph.key==="ball"){
       board.ball.x = ballStart.x+(bTo.x-ballStart.x)*k; board.ball.y = ballStart.y+(bTo.y-ballStart.y)*k;
@@ -471,7 +493,12 @@ function showAdvice(a){
   if(a.my_move || a.ball_move){
     h += `<div class="speeds">${Object.entries(SPEEDS).map(([k,v])=>`<button class="spd${k===speed?" on":""}" data-spd="${k}">${v.name}</button>`).join("")}</div>
           <div class="play-row"><button class="btn-play" id="play-btn">▶ 움직여 보기</button><button class="btn-reset" id="reset-btn">↺ 처음 자리</button></div>
-          <div id="anim-status" class="anim-status">노란 화살표 = 내가 갈 곳${a.ball_move?" · 흰 화살표 = 공을 보낼 곳":""}</div>`;
+          <div id="anim-status" class="anim-status">노란 화살표 = 나 · 파란 = 우리 팀 · 빨간 = 상대${a.ball_move?" · 흰 = 공":""}</div>`;
+  }
+  if(a.team_tip || a.opponent_tip){
+    h += `<div class="box b-team"><h3>🤝 친구들과 상대는?</h3>
+      ${a.team_tip?`<p style="margin:2px 0"><b style="color:var(--blue)">우리 팀</b> ${esc(a.team_tip)}</p>`:""}
+      ${a.opponent_tip?`<p style="margin:6px 0 0"><b style="color:var(--red)">상대 팀</b> ${esc(a.opponent_tip)}</p>`:""}</div>`;
   }
   if(a.steps?.length) h += `<div class="box b-steps"><h3>👣 이렇게 해요</h3><ol>${li(a.steps)}</ol></div>`;
   if(a.poses?.length){
@@ -501,7 +528,14 @@ const api = DEMO ? {
   async coach({board,phase}){
     await new Promise(r=>setTimeout(r,1300));
     const atk = phase.startsWith("우리");
-    return atk ? {
+    // 체험용 : 우리 팀은 앞으로·바깥으로 벌리고, 상대는 공 쪽으로 좁혀 옴
+    const team = {
+      teammate_moves: board.teammates.map((p,i)=>({n:i+1, x:clamp(p.x+(atk?8:-6)), y:clamp(p.y+(p.y<50?-5:5)*(atk?1:-1))})),
+      opponent_moves: board.opponents.map((p,i)=>({n:i+1, x:clamp(p.x+(board.ball.x-p.x)*0.25), y:clamp(p.y+(board.ball.y-p.y)*0.25)})),
+      team_tip: atk ? "친구들은 옆으로 넓게 벌려서 패스할 곳을 많이 만들어 줘요." : "친구들은 뒤로 내려와서 빈틈을 줄여 줘요.",
+      opponent_tip: atk ? "상대는 공 쪽으로 좁혀 오니까, 빨리 패스해야 해요." : "상대는 공을 가진 친구를 도우러 다가와요.",
+    };
+    return atk ? { ...team,
       title:"빈 공간으로 움직이기", key_point:"상대가 없는 빈 곳으로 움직여서 패스 받을 길을 만들어요.",
       my_move:{x:clamp(board.me.x+12),y:clamp(board.me.y+(board.me.y<50?8:-8)),label:"빈 공간으로!"},
       ball_move:{x:clamp(board.me.x+20),y:clamp(board.me.y),label:"앞으로 패스"},
@@ -509,7 +543,7 @@ const api = DEMO ? {
       poses:[{key:"scan",tip:"공이 오기 전에 왼쪽, 오른쪽으로 고개를 한 번씩 돌려요."},{key:"receive",tip:"발 안쪽을 공 쪽으로 향하고, 받는 순간 발을 살짝 뒤로 빼요."}],
       look:"상대 선수가 어디 있는지, 우리 팀 누가 비어 있는지 봐요.", avoid:["공만 보고 서 있기","상대 바로 옆에서 기다리기"],
       drill:"벽에 패스하고 받기 전에 뒤를 한 번 보고 받는 연습을 20번 해요.", cheer:"(체험 모드) 태양이 최고! 🌞"
-    } : {
+    } : { ...team,
       title:"상대 막기", key_point:"상대와 우리 골대 사이에 서서, 낮은 자세로 기다려요.",
       my_move:{x:clamp(board.ball.x-6),y:clamp(board.ball.y+(50-board.ball.y)*0.2),label:"골대 쪽을 막기"}, ball_move:null,
       steps:["상대와 우리 골대 사이로 빠르게 돌아와요.","두세 걸음 앞에서 멈추고 낮은 자세를 만들어요.","상대가 공을 멀리 차면 그때 발을 내밀어요."],
@@ -580,6 +614,8 @@ function miniBoard(b, a){
     <line x1="525" y1="0" x2="525" y2="680" stroke="#fff" stroke-width="5" opacity=".8"/>
     <rect x="0" y="138" width="165" height="403" fill="none" stroke="#fff" stroke-width="5" opacity=".8"/>
     <rect x="885" y="138" width="165" height="403" fill="none" stroke="#fff" stroke-width="5" opacity=".8"/>`;
+  (a?.teammate_moves||[]).forEach(m=>{ const f=b.teammates?.[m.n-1]; if(f) s+=`<line x1="${SX(f.x)}" y1="${SY(f.y)}" x2="${SX(m.x)}" y2="${SY(m.y)}" stroke="#a9ccff" stroke-width="6" stroke-dasharray="12 8"/>`; });
+  (a?.opponent_moves||[]).forEach(m=>{ const f=b.opponents?.[m.n-1]; if(f) s+=`<line x1="${SX(f.x)}" y1="${SY(f.y)}" x2="${SX(m.x)}" y2="${SY(m.y)}" stroke="#ffb0b0" stroke-width="6" stroke-dasharray="12 8"/>`; });
   if(a?.my_move) s += `<line x1="${SX(b.me.x)}" y1="${SY(b.me.y)}" x2="${SX(a.my_move.x)}" y2="${SY(a.my_move.y)}" stroke="#ffd84a" stroke-width="9" stroke-dasharray="18 10"/>`;
   if(a?.ball_move) s += `<line x1="${SX(b.ball.x)}" y1="${SY(b.ball.y)}" x2="${SX(a.ball_move.x)}" y2="${SY(a.ball_move.y)}" stroke="#fff" stroke-width="9" stroke-dasharray="18 10"/>`;
   (b.teammates||[]).forEach(p=> s+=`<circle cx="${SX(p.x)}" cy="${SY(p.y)}" r="22" fill="#2f7bf5"/>`);
